@@ -30,7 +30,7 @@ export function AppHeader({ active, technologies, updatedAt, onHome, floating = 
     ["pipeline", "Pipeline", "/pipeline"],
   ];
   return (
-    <header className={`${floating ? "pointer-events-none absolute inset-x-0 top-0 z-30" : "relative"} flex items-center justify-between gap-3 px-4 pt-3.5 sm:px-5`}>
+    <header className={`${floating ? "pointer-events-none absolute inset-x-0 top-0 z-30" : "relative"} flex items-center justify-between gap-2 px-3 pt-3.5 sm:gap-3 sm:px-5`}>
       <Link
         href="/"
         onClick={(e) => {
@@ -43,7 +43,7 @@ export function AppHeader({ active, technologies, updatedAt, onHome, floating = 
         aria-label="Stack4That home"
       >
         <LogoMark size={26} className="transition-transform duration-300 group-hover:-rotate-3 group-hover:scale-105" />
-        <span className="flex flex-col leading-none">
+        <span className="hidden flex-col leading-none min-[370px]:flex">
           <Wordmark className="text-[17px]" />
           <span className="mt-1 hidden text-[10px] font-medium uppercase tracking-[0.22em] text-white/60 sm:block">AI stack architect</span>
         </span>
@@ -81,7 +81,7 @@ export function AppHeader({ active, technologies, updatedAt, onHome, floating = 
                 }
               }}
               aria-current={active === id ? "page" : undefined}
-              className={`rounded-full px-3 py-1 text-[12px] font-medium transition ${active === id ? "bg-white/[0.12] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]" : "text-white/70 hover:text-white"}`}
+              className={`rounded-full px-2 py-1 text-[12px] font-medium transition min-[440px]:px-3 ${active === id ? "bg-white/[0.12] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]" : "text-white/70 hover:text-white"}`}
             >
               {label}
             </Link>

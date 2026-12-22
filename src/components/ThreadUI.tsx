@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { Constraint, ContextSuggestion, Objective, RequestInterpretation, StackIssue, ThreadTurn } from "@/lib/types";
 
-/** Your words, the brief they became, and how each objective is served. Always visible above the stack. */
+/** Your words, the brief they became, and how each objective is served. Shown alongside the stack or before it in reading order. */
 export function RequestPanel({
   request,
   interpretation,
@@ -18,7 +18,7 @@ export function RequestPanel({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <section aria-label="Your request" className="s4t-fade-in pointer-events-auto mx-4 mt-3 w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-white/10 bg-[rgba(14,14,18,0.72)] p-3 backdrop-blur-xl">
+    <section aria-label="Your request" className="s4t-fade-in pointer-events-auto mx-4 mt-3 w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-white/10 bg-[rgba(14,14,18,0.72)] p-3 wrap-anywhere backdrop-blur-xl">
       <div className="flex items-start gap-2.5">
         <span className="mt-0.5 shrink-0 rounded-md bg-white/[0.08] px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.18em] text-white/55">{turnNumber > 1 ? `You · turn ${turnNumber}` : "You"}</span>
         <p className="min-w-0 flex-1 text-[14px] leading-snug text-white/90">“{request}”</p>
@@ -49,24 +49,27 @@ function ObjectiveList({ objectives, currentTurn, onOpenBlock, building }: { obj
         const icon = served ? "✓" : o.kind === "constraint" ? "◇" : o.kind === "product" ? "◎" : building ? "…" : "!";
         const tone = served ? "border-emerald-300/25 bg-emerald-300/[0.06] text-emerald-50/90" : o.kind === "capability" && !building ? "border-amber-300/30 bg-amber-300/[0.06] text-amber-50/90" : "border-white/10 bg-white/[0.03] text-white/70";
         const detail = served ? `served by ${served.name}` : o.kind === "constraint" ? "constraint applied" : o.kind === "product" ? "shapes the whole stack" : building ? "being built" : `no block for ${o.capabilityLabel}`;
+        const chip = `flex max-w-full items-center gap-1.5 rounded-2xl border px-2 py-0.5 text-left text-[11px] max-[480px]:w-full max-[480px]:rounded-xl max-[480px]:py-1 ${tone}`;
         const body = (
           <>
             <span className="text-[10px]" aria-hidden>
               {icon}
             </span>
-            <span className="max-w-[16rem] truncate">{o.text}</span>
-            <span className="text-white/55">· {detail}</span>
-            {fromEarlier && <span className="rounded bg-white/[0.06] px-1 text-[9px] uppercase tracking-wider text-white/55">earlier</span>}
+            <span className="flex min-w-0 flex-1 flex-col min-[480px]:flex-row min-[480px]:items-center min-[480px]:gap-1.5">
+              <span className="truncate min-[480px]:max-w-[16rem]">{o.text}</span>
+              <span className="shrink-0 text-white/55 min-[480px]:max-w-[14rem]"><span className="max-[480px]:hidden">· </span>{detail}</span>
+            </span>
+            {fromEarlier && <span className="shrink-0 rounded bg-white/[0.06] px-1 text-[9px] uppercase tracking-wider text-white/55">earlier</span>}
           </>
         );
         return (
-          <li key={`${o.turn}-${i}`}>
+          <li className="min-w-0 max-w-full max-[480px]:w-full" key={`${o.turn}-${i}`}>
             {served ? (
-              <button type="button" onClick={() => onOpenBlock(served.slotId)} title={`“${o.text}” is delivered by ${served.name}. Open it.`} className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition hover:brightness-125 ${tone}`}>
+              <button type="button" onClick={() => onOpenBlock(served.slotId)} title={`“${o.text}” is delivered by ${served.name}. Open it.`} className={`${chip} transition hover:brightness-125`}>
                 {body}
               </button>
             ) : (
-              <span title={`“${o.text}”`} className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] ${tone}`}>
+              <span title={`“${o.text}”`} className={chip}>
                 {body}
               </span>
             )}

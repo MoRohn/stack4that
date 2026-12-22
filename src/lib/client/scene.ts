@@ -4,6 +4,7 @@
  * through an imperative API and receives hover/click callbacks.
  */
 import Matter from "matter-js";
+import { layoutStack, slotX, type StackRow } from "./stackLayout";
 import type { ArchitectureGroup, UniverseTech } from "@/lib/types";
 
 const { Engine, Bodies, Body, Composite, Mouse, MouseConstraint, Events, Runner, Query, Sleeping } = Matter;
@@ -69,7 +70,7 @@ const CHARGE_MS = 1500;
 const BLAST_MIN = 13;
 const BLAST_MAX = 32;
 
-export const GROUP_ORDER: ArchitectureGroup[] = ["EXPERIENCE", "API", "DATA", "AI", "INGESTION", "INFRASTRUCTURE"];
+export { GROUP_ORDER } from "./stackLayout";
 const GROUP_COLORS: Record<ArchitectureGroup, string> = {
   EXPERIENCE: "#8ab4ff",
   API: "#9ef0c6",
@@ -82,20 +83,16 @@ const GROUP_COLORS: Record<ArchitectureGroup, string> = {
 /** Collision categories: pile 0x0001, walls 0x0004, one bit per architecture row from 0x0010. */
 const CAT_PILE = 0x0001;
 const CAT_WALL = 0x0004;
-const rowCategory = (group: ArchitectureGroup) => 0x0010 << GROUP_ORDER.indexOf(group);
 
 export interface SceneOptions {
   reducedMotion: boolean;
+  stackArea: HTMLElement;
 }
 
-interface Shelf {
-  group: ArchitectureGroup;
-  y: number;
-  left: number;
-  right: number;
+interface Shelf extends StackRow {
+  category: number;
   bodies: MBody[];
-  slots: string[];
-  statics?: Matter.Body[];
+  statics: Matter.Body[];
 }
 
 export class UniverseScene {
@@ -113,7 +110,7 @@ export class UniverseScene {
   private walls: Matter.Body[] = [];
   private pile: MBody[] = [];
   private stack = new Map<string, MBody>();
-  private shelves = new Map<ArchitectureGroup, Shelf>();
+  private shelves: Shelf[] = [];
   private techs: SceneTech[] = [];
   private paths = new Map<string, Path2D>();
   private favicons = new Map<string, HTMLImageElement | null>();
@@ -128,9 +125,7 @@ export class UniverseScene {
   private lastSpawn = 0;
   private pointer = { x: -1, y: -1, down: false, moved: false };
   private destroyed = false;
-  private labels: Array<{ group: ArchitectureGroup; y: number; x: number }> = [];
   private highlightQuery = "";
-  private topInset = 180;
   /** Window position on the desktop, sampled each frame to give the pile inertia. */
   private screen: { x: number; y: number } | null = null;
   private slosh = { x: 0, y: 0 };
@@ -194,13 +189,6 @@ export class UniverseScene {
       }
       this.layoutStaticPile();
     }
-  }
-
-  /** Pixels reserved at the top for the docked command bar and status (measured by React). */
-  setTopInset(px: number) {
-    if (Math.abs(px - this.topInset) < 4) return;
-    this.topInset = px;
-    if (this.shelves.size) this.layoutShelves();
   }
 
   setHighlightQuery(q: string) {
@@ -404,12 +392,11 @@ export class UniverseScene {
       return;
     }
     if (existing) this.remove(spec.slotId);
-    const shelf = this.ensureShelf(spec.group);
-    shelf.slots.push(spec.slotId);
-    this.layoutShelves();
+    this.layoutShelves(spec);
+    const shelf = this.shelfFor(spec.slotId)!;
     const size = this.stackSize();
-    const targetX = this.slotX(shelf, spec.slotId);
-    const cat = rowCategory(spec.group);
+    const targetX = slotX(shelf, spec.slotId, size);
+    const cat = shelf.category;
     const pileBody = this.pile.find((b) => b.meta?.tech.id === spec.tech.id && b.position.y > 0 && b.position.y < this.height);
     let body: MBody;
     if (this.options.reducedMotion) {
@@ -470,10 +457,10 @@ export class UniverseScene {
 
   private launch(body: MBody, spec: StackBlockSpec, fadeIn: boolean) {
     if (!this.flights.has(body) || this.stack.get(spec.slotId) !== body) return; // removed while queued
-    const shelf = this.shelves.get(spec.group);
+    const shelf = this.shelfFor(spec.slotId);
     if (!shelf) return;
     const sizeTo = this.stackSize();
-    const aim = { x: this.slotX(shelf, spec.slotId), y: shelf.y - sizeTo / 2 - 34 };
+    const aim = { x: slotX(shelf, spec.slotId, sizeTo), y: shelf.y - sizeTo / 2 - 34 };
     const from = { x: body.position.x, y: body.position.y };
     const dx = aim.x - from.x;
     const dy = aim.y - from.y; // negative: the slot is above the pile
@@ -523,8 +510,8 @@ export class UniverseScene {
       const t = Math.min(now - f.t0, f.duration);
       const k = t / f.duration;
       // If the row re-flowed while the block was airborne, steer smoothly toward the new slot.
-      const shelf = this.shelves.get(f.group);
-      const live = shelf ? { x: this.slotX(shelf, f.slotId), y: shelf.y - f.sizeTo / 2 - 34 } : f.aim;
+      const shelf = this.shelfFor(f.slotId);
+      const live = shelf ? { x: slotX(shelf, f.slotId, f.sizeTo), y: shelf.y - f.sizeTo / 2 - 34 } : f.aim;
       const ease = k * k * (3 - 2 * k);
       const x = f.from.x + f.v0.x * t + (live.x - f.aim.x) * ease;
       const y = f.from.y + f.v0.y * t + 0.5 * f.g * t * t + (live.y - f.aim.y) * ease;
@@ -550,7 +537,7 @@ export class UniverseScene {
     this.flights.delete(body);
     // Held still for the whole flight, the engine may have put it to sleep: wake it so the drop is real.
     this.wake(body);
-    const cat = rowCategory(f.group);
+    const cat = this.shelfFor(f.slotId)!.category;
     body.collisionFilter.category = cat;
     body.collisionFilter.mask = cat | CAT_WALL;
     Body.setAngle(body, Math.round(body.angle / (Math.PI / 2)) * (Math.PI / 2));
@@ -566,10 +553,6 @@ export class UniverseScene {
     if (!body) return;
     this.stack.delete(slotId);
     this.flights.delete(body);
-    for (const shelf of this.shelves.values()) {
-      shelf.bodies = shelf.bodies.filter((b) => b !== body);
-      shelf.slots = shelf.slots.filter((s) => s !== slotId);
-    }
     this.layoutShelves();
     this.wake(body);
     const meta = body.meta!;
@@ -590,7 +573,6 @@ export class UniverseScene {
     Body.setStatic(body, false);
     Body.setVelocity(body, { x: (Math.random() - 0.5) * 12, y: -6 });
     this.pile.push(body);
-    this.pruneEmptyShelves();
   }
 
   /** Remove every stack block that was not re-confirmed during a rebuild. */
@@ -609,9 +591,6 @@ export class UniverseScene {
 
   clearStack() {
     for (const slotId of [...this.stack.keys()]) this.remove(slotId);
-    for (const shelf of this.shelves.values()) this.removeShelfBodies(shelf);
-    this.shelves.clear();
-    this.labels = [];
     this.edges = [];
     this.mode = "idle";
     this.rescalePile();
@@ -657,8 +636,15 @@ export class UniverseScene {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.width = Math.max(320, rect.width);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (this.width === rect.width && this.height === rect.height && this.dpr === dpr) {
+      if (this.stack.size) this.layoutShelves();
+      return;
+    }
+    const oldWidth = this.width;
+    const oldHeight = this.height;
+    this.dpr = dpr;
+    this.width = rect.width;
     this.height = Math.max(320, rect.height);
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
@@ -679,9 +665,15 @@ export class UniverseScene {
     if (this.mouseConstraint) {
       this.mouseConstraint.mouse.pixelRatio = this.dpr;
     }
-    for (const b of this.pile) this.wake(b);
-    if (this.options.reducedMotion && this.pile.length) this.layoutStaticPile();
-    if (this.shelves.size) this.layoutShelves(true);
+    // Keep the pile against the floor when the document grows or shrinks.
+    if (!this.options.reducedMotion && oldWidth) {
+      for (const b of this.pile) {
+        this.wake(b);
+        Body.setPosition(b, { x: b.position.x * this.width / oldWidth, y: b.position.y + this.height - oldHeight });
+      }
+    }
+    this.rescalePile();
+    if (this.stack.size) this.layoutShelves();
   }
 
   destroy() {
@@ -699,7 +691,10 @@ export class UniverseScene {
 
   private pileSize() {
     const base = this.width < 700 ? 30 : this.width < 1100 ? 38 : 44;
-    return this.mode === "idle" ? base : Math.round(base * 0.62);
+    if (this.mode === "idle") return base;
+    // A desktop pile may still have hundreds of blocks after narrowing the window.
+    const fit = Math.floor(Math.sqrt((this.width * 64) / Math.max(1, this.pileTarget)));
+    return Math.min(Math.round(base * 0.62), fit);
   }
 
   /** Reduced motion: a still grid of at most three rows along the bottom edge. */
@@ -746,98 +741,71 @@ export class UniverseScene {
     const ys = visible.map((b) => b.position.y - (b.meta?.size ?? 0) / 2).sort((a, b) => a - b);
     return ys[Math.floor(ys.length * 0.15)];
   }
-  private lastPileTop = 0;
   private stackSize() {
     return this.width < 700 ? 44 : this.width < 1100 ? 54 : 64;
   }
 
-  private ensureShelf(group: ArchitectureGroup): Shelf {
-    let shelf = this.shelves.get(group);
-    if (!shelf) {
-      shelf = { group, y: 0, left: 0, right: 0, bodies: [], slots: [] };
-      this.shelves.set(group, shelf);
-    }
-    return shelf;
+  private shelfFor(slotId: string) {
+    return this.shelves.find((row) => row.slots.includes(slotId));
   }
 
-  private removeShelfBodies(shelf: Shelf) {
-    for (const s of shelf.statics ?? []) Composite.remove(this.engine.world, s);
-    shelf.statics = [];
-  }
-
-  private pruneEmptyShelves() {
-    for (const [g, shelf] of [...this.shelves]) {
-      if (shelf.slots.length === 0) {
-        this.removeShelfBodies(shelf);
-        this.shelves.delete(g);
-      }
-    }
-    this.layoutShelves();
-  }
-
-  /** Position shelves as rows in the upper part of the canvas. */
-  private layoutShelves(reposition = false) {
-    const groups = GROUP_ORDER.filter((g) => this.shelves.has(g));
+  /** Keep the canvas and Matter bodies in the grid cell's local coordinates,
+   * independent of document scroll and of the moving pile. */
+  private layoutShelves(pending?: StackBlockSpec) {
+    const area = this.options.stackArea;
+    const rect = area.getBoundingClientRect();
+    const canvas = this.canvas.getBoundingClientRect();
     const size = this.stackSize();
-    const top = this.topInset + (this.width < 700 ? 24 : 8);
-    const pileTop = this.pileTop();
-    this.lastPileTop = pileTop;
-    const bottom = Math.max(top + size * 1.5, Math.min(this.height * 0.86, pileTop - 36));
-    const n = groups.length;
-    const rowH = n ? Math.min(size + 44, (bottom - top) / n) : 0;
-    this.labels = [];
-    groups.forEach((g, i) => {
-      const shelf = this.shelves.get(g)!;
-      const y = top + rowH * (i + 1) - 6;
-      const count = Math.max(1, shelf.slots.length);
-      const gap = 14;
-      const w = count * size + (count - 1) * gap + 40;
-      const cx = this.width / 2;
-      const left = cx - w / 2;
-      const right = cx + w / 2;
-      const moved = Math.abs(shelf.y - y) > 0.5 || Math.abs(shelf.left - left) > 0.5;
-      shelf.y = y;
-      shelf.left = left;
-      shelf.right = right;
-      this.labels.push(this.width < 700 ? { group: g, y: y - size - 12, x: cx } : { group: g, y: y - size / 2, x: left - 18 });
-      if (moved) {
-        this.removeShelfBodies(shelf);
-        const lipH = size * 1.6;
-        const statics = [
-          Bodies.rectangle(cx, y + 6, w, 12, { isStatic: true, label: "shelf" }),
-          Bodies.rectangle(left - 6, y - lipH / 2 + 6, 12, lipH, { isStatic: true, label: "lip" }),
-          Bodies.rectangle(right + 6, y - lipH / 2 + 6, 12, lipH, { isStatic: true, label: "lip" }),
-        ];
-        for (const s of statics) {
-          s.collisionFilter.category = rowCategory(g);
-          s.collisionFilter.mask = rowCategory(g);
-          s.friction = 0.9;
-        }
-        shelf.statics = statics;
-        Composite.add(this.engine.world, statics);
-        if (reposition || this.options.reducedMotion) {
-          for (const b of shelf.bodies) {
-            if (!b.meta?.slotId) continue;
-            Body.setPosition(b, { x: this.slotX(shelf, b.meta.slotId), y: y - size / 2 - 1 });
-            Body.setVelocity(b, { x: 0, y: 0 });
-          }
-        } else {
-          // Nudge blocks so they re-settle on the moved shelf.
-          for (const b of shelf.bodies) {
-            this.wake(b);
-            Body.setPosition(b, { x: b.position.x, y: Math.min(b.position.y, y - size) });
-            Body.setVelocity(b, { x: 0, y: -1 });
-          }
-        }
+    const slots = [...this.stack].map(([slotId, b]) => ({ slotId, group: b.meta!.group! }));
+    if (pending) slots.push(pending);
+    const { rows, minHeight } = layoutStack(slots, {
+      left: rect.left - canvas.left, top: rect.top - canvas.top, width: rect.width, height: rect.height,
+    }, size);
+    area.style.minHeight = minHeight + "px";
+
+    for (const shelf of this.shelves) Composite.remove(this.engine.world, shelf.statics);
+    this.shelves = rows.map((row, i) => {
+      const { left, right, y } = row;
+      // Separate collision layers also let a flight pass through wrapped rows of its own group.
+      const category = 0x0010 << i;
+      const lipH = size * 1.6;
+      const statics = [
+        Bodies.rectangle((left + right) / 2, y + 6, right - left, 12, { isStatic: true, label: "shelf" }),
+        Bodies.rectangle(left - 6, y - lipH / 2 + 6, 12, lipH, { isStatic: true, label: "lip" }),
+        Bodies.rectangle(right + 6, y - lipH / 2 + 6, 12, lipH, { isStatic: true, label: "lip" }),
+      ];
+      for (const s of statics) {
+        s.collisionFilter.category = category;
+        s.collisionFilter.mask = category;
+        s.friction = 0.9;
       }
+      Composite.add(this.engine.world, statics);
+
+      const bodies: MBody[] = [];
+      for (const id of row.slots) {
+        const b = this.stack.get(id);
+        if (!b?.meta) continue; // the pending selection is created after layout
+        bodies.push(b);
+        const flight = this.flights.get(b);
+        if (flight) {
+          flight.sizeTo = size;
+          continue;
+        }
+        b.collisionFilter.category = category;
+        b.collisionFilter.mask = category | CAT_WALL;
+        if (b.meta.size !== size) {
+          const scale = size / b.meta.size;
+          Body.scale(b, scale, scale);
+          b.meta.size = size;
+        }
+        this.wake(b);
+        Body.setAngle(b, 0);
+        Body.setAngularVelocity(b, 0);
+        Body.setPosition(b, { x: slotX(row, id, size), y: y - size / 2 - 1 });
+        Body.setVelocity(b, { x: 0, y: 0 });
+      }
+      return { ...row, category, statics, bodies };
     });
-  }
-
-  private slotX(shelf: Shelf, slotId: string) {
-    const size = this.stackSize();
-    const gap = 14;
-    const i = Math.max(0, shelf.slots.indexOf(slotId));
-    return shelf.left + 20 + size / 2 + i * (size + gap);
   }
 
   // ---------------------------------------------------------------------
@@ -886,8 +854,16 @@ export class UniverseScene {
     mouse.pixelRatio = this.dpr;
     this.mouseConstraint = MouseConstraint.create(this.engine, { mouse, constraint: { stiffness: 0.12, damping: 0.1, render: { visible: false } } });
     // Do not let the mouse constraint swallow wheel/touch scrolling.
-    const m = mouse as unknown as { element: HTMLElement; mousewheel: EventListener };
-    m.element.removeEventListener("wheel", m.mousewheel);
+    const m = mouse as unknown as Record<string, EventListener>;
+    this.canvas.removeEventListener("wheel", m.mousewheel);
+    // Matter's touch listeners preventDefault even on empty canvas. Keep dragging
+    // in the idle universe and let the browser handle scrolling and taps in results.
+    for (const [touch, handler] of [["touchstart", "mousedown"], ["touchmove", "mousemove"], ["touchend", "mouseup"]]) {
+      this.canvas.removeEventListener(touch, m[handler]);
+      this.canvas.addEventListener(touch, (event) => {
+        if (this.mode === "idle" && !this.destroyed) m[handler](event);
+      }, { passive: false });
+    }
     Composite.add(this.engine.world, this.mouseConstraint);
     Events.on(this.mouseConstraint, "startdrag", () => {
       this.pointer.down = true;
@@ -906,9 +882,10 @@ export class UniverseScene {
       this.pointer.x = -1;
       this.pointer.y = -1;
     });
-    this.canvas.addEventListener("click", () => {
+    this.canvas.addEventListener("click", (event) => {
       if (this.pointer.moved) return;
-      const b = this.bodyAt(this.pointer.x, this.pointer.y);
+      const rect = this.canvas.getBoundingClientRect();
+      const b = this.bodyAt(event.clientX - rect.left, event.clientY - rect.top);
       if (b?.meta) {
         if (b.meta.kind === "stack" && b.meta.slotId) this.callbacks.onClick?.({ kind: "stack", slotId: b.meta.slotId, tech: b.meta.tech });
         else this.callbacks.onClick?.({ kind: "pile", tech: b.meta.tech });
@@ -918,7 +895,7 @@ export class UniverseScene {
 
   private bodyAt(x: number, y: number): MBody | null {
     if (x < 0) return null;
-    const all = [...this.stack.values(), ...this.pile];
+    const all = [...this.pile, ...this.stack.values()];
     const hits = Query.point(all, { x, y }) as MBody[];
     return hits.length ? hits[hits.length - 1] : null;
   }
@@ -932,7 +909,6 @@ export class UniverseScene {
     this.trackWindowMotion();
     this.stepCharge();
     this.spawnPending(now);
-    if (this.mode !== "idle" && this.shelves.size && now % 600 < 17 && Math.abs(this.pileTop() - this.lastPileTop) > 24) this.layoutShelves();
     // Sleep far-fallen or escaped bodies back into bounds.
     for (const b of this.pile) {
       if (b.position.y > this.height + 300 || b.position.x < -300 || b.position.x > this.width + 300) {
@@ -944,7 +920,7 @@ export class UniverseScene {
     // Self-healing: a stack block that ended up off its shelf (pushed past a lip, or left behind by a relayout) is put back above its slot.
     if (!this.options.reducedMotion && now % 400 < 17) {
       const size = this.stackSize();
-      for (const shelf of this.shelves.values()) {
+      for (const shelf of this.shelves) {
         for (const b of shelf.bodies) {
           if (!b.meta?.slotId || this.mouseConstraint?.body === b || this.flights.has(b)) continue;
           const belowShelf = b.position.y > shelf.y + 4;
@@ -952,7 +928,7 @@ export class UniverseScene {
           const tooHigh = b.position.y < shelf.y - size * 2.6;
           if (belowShelf || outside || tooHigh) {
             this.wake(b);
-            Body.setPosition(b, { x: this.slotX(shelf, b.meta.slotId), y: shelf.y - size - 16 });
+            Body.setPosition(b, { x: slotX(shelf, b.meta.slotId, size), y: shelf.y - size - 16 });
             Body.setVelocity(b, { x: 0, y: 0 });
             Body.setAngularVelocity(b, 0);
           }
@@ -961,11 +937,11 @@ export class UniverseScene {
     }
     // Rows self-organize: once a block has landed, it glides toward its slot (slots move when a row grows).
     if (!this.options.reducedMotion) {
-      for (const shelf of this.shelves.values()) {
+      for (const shelf of this.shelves) {
         for (const b of shelf.bodies) {
           if (!b.meta?.slotId || this.mouseConstraint?.body === b || b.isStatic || this.flights.has(b)) continue;
           if (performance.now() - b.meta.born < 700) continue; // let the fall play out first
-          const dx = this.slotX(shelf, b.meta.slotId) - b.position.x;
+          const dx = slotX(shelf, b.meta.slotId, this.stackSize()) - b.position.x;
           if (Math.abs(dx) > 1.5) {
             this.wake(b);
             Body.setVelocity(b, { x: Math.max(-9, Math.min(9, dx * 0.18)), y: b.velocity.y });
@@ -1034,21 +1010,8 @@ export class UniverseScene {
     ctx.clearRect(0, 0, this.width, this.height);
     const dimPile = this.mode !== "idle";
 
-    // Group labels
-    if (this.labels.length) {
-      ctx.save();
-      ctx.font = "600 10px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif";
-      ctx.textAlign = this.width < 700 ? "center" : "right";
-      ctx.textBaseline = "middle";
-      for (const l of this.labels) {
-        ctx.fillStyle = GROUP_COLORS[l.group] + "aa";
-        ctx.letterSpacing = "0.22em";
-        ctx.fillText(l.group, l.x, l.y);
-      }
-      ctx.restore();
-    }
     // Shelves (hairlines)
-    for (const shelf of this.shelves.values()) {
+    for (const shelf of this.shelves) {
       ctx.strokeStyle = "rgba(255,255,255,0.08)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1071,6 +1034,26 @@ export class UniverseScene {
         ctx.moveTo(a.position.x, a.position.y);
         ctx.bezierCurveTo(a.position.x, midY, b.position.x, midY, b.position.x, b.position.y);
         ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // Mask connector lines behind captions when the labels sit above the blocks.
+    if (this.shelves.length) {
+      ctx.save();
+      ctx.font = "600 10px ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.letterSpacing = "0.22em";
+      for (const { group, label } of this.shelves) {
+        if (!label) continue;
+        const { align, x, y } = label;
+        ctx.textAlign = align;
+        if (align === "center") {
+          const width = ctx.measureText(group).width + 12;
+          ctx.fillStyle = "#08080a";
+          ctx.fillRect(x - width / 2, y - 8, width, 16);
+        }
+        ctx.fillStyle = GROUP_COLORS[group] + "cc";
+        ctx.fillText(group, x, y);
       }
       ctx.restore();
     }
@@ -1142,7 +1125,7 @@ export class UniverseScene {
     const w = 168;
     const x = (this.width - w) / 2;
     // Above the pile, never inside it: the meter has to stay readable while blocks pack up.
-    const y = Math.max(this.topInset + 40, Math.min(this.height - 40, this.getVisiblePileTop() - 26));
+    const y = Math.max(40, Math.min(this.height - 40, this.getVisiblePileTop() - 26));
     ctx.save();
     // Plate behind the meter so it reads over whatever colour is underneath.
     ctx.fillStyle = "rgba(8,8,10,0.72)";

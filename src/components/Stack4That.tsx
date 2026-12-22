@@ -33,7 +33,7 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sceneRef = useRef<UniverseScene | null>(null);
   const [charging, setCharging] = useState(false);
-  const headerRef = useRef<HTMLDivElement>(null);
+  const stackAreaRef = useRef<HTMLDivElement>(null);
   const continuingRef = useRef(false);
   const replayed = useRef(false);
   const [panel, setPanel] = useState<PanelTarget>(null);
@@ -85,7 +85,8 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
   // Boot the scene
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const stackArea = stackAreaRef.current;
+    if (!canvas || !stackArea) return;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const scene = new UniverseScene(
       canvas,
@@ -96,11 +97,19 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
           else setPanel({ kind: "tech", slug: info.tech.slug, name: info.tech.name });
         },
       },
-      { reducedMotion },
+      { reducedMotion, stackArea },
     );
     sceneRef.current = scene;
     (window as unknown as { __s4t?: UniverseScene }).__s4t = scene;
-    const onResize = () => scene.resize();
+    // The brief, thread and suggestions can resize the canvas without a window resize.
+    let frame = 0;
+    const onResize = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => scene.resize());
+    };
+    const observer = new ResizeObserver(onResize);
+    observer.observe(canvas);
+    observer.observe(stackArea);
     window.addEventListener("resize", onResize);
     fetch("/api/universe")
       .then((r) => r.json())
@@ -116,6 +125,8 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
       .catch(() => {});
     return () => {
       window.removeEventListener("resize", onResize);
+      observer.disconnect();
+      cancelAnimationFrame(frame);
       scene.destroy();
       sceneRef.current = null;
     };
@@ -140,21 +151,6 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
     replayed.current = true;
     replay(initialArchitecture);
   }, [initialArchitecture, universe.length, replay]);
-
-  // Keep the stack below the docked command area, whatever its height.
-  useEffect(() => {
-    const el = headerRef.current;
-    if (!el) return;
-    const update = () => sceneRef.current?.setTopInset(el.getBoundingClientRect().bottom + 12);
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    update();
-    const id = setInterval(update, 800); // the header also moves while it animates into its docked position
-    return () => {
-      ro.disconnect();
-      clearInterval(id);
-    };
-  }, []);
 
   // A failed build that produced nothing returns the universe to its idle state.
   useEffect(() => {
@@ -268,8 +264,8 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
   const interpretation = state.pendingTurn && busy && !state.intent?.interpretation?.context?.includes(state.pendingTurn) ? undefined : state.intent?.interpretation;
 
   return (
-    <main className="relative h-dvh w-full overflow-hidden">
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full touch-none" aria-label="Technology universe" role="img" />
+    <main className={`relative w-full ${docked ? "s4t-workspace" : "h-dvh overflow-hidden"}`}>
+      <canvas ref={canvasRef} className={`absolute inset-0 h-full w-full ${docked ? "touch-pan-y" : "touch-none"}`} aria-label="Technology universe" role="img" />
       {/* Soft top fade so the header and request panel read cleanly over flying blocks */}
       <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 z-10 h-28 bg-gradient-to-b from-[var(--bg)] via-[var(--bg)]/70 to-transparent" />
 
@@ -281,14 +277,14 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
       </p>
 
       {/* Command area: centered when idle, docked under the header while building */}
-      <div ref={headerRef} className={`pointer-events-none absolute inset-x-0 z-20 flex flex-col items-center transition-all duration-700 ease-out ${docked ? "top-[68px]" : "top-[24vh]"}`}>
+      <div className={`z-20 flex min-w-0 flex-col items-center ${docked ? "s4t-controls" : "pointer-events-none absolute inset-x-0 top-[24vh]"}`}>
         {!docked && (
           <div className="s4t-fade-in mb-7 flex flex-col items-center px-4 text-center">
             <h1 className="text-balance bg-gradient-to-b from-white to-white/60 bg-clip-text text-[28px] font-semibold tracking-[-0.03em] text-transparent sm:text-[34px]">What are you building?</h1>
             <p className="mt-2 text-[13.5px] text-white/60">Describe it in a few words. TypeSafe designs the stack, and you watch it assemble.</p>
           </div>
         )}
-        <CommandBar docked={docked} busy={busy} hasStack={hasStack} onSubmit={submit} onReset={newThread} seed={seed} onChange={(t) => sceneRef.current?.setHighlightQuery(t)} />
+        <CommandBar docked={docked} busy={busy} hasStack={hasStack} onSubmit={submit} onReset={newThread} onViewStack={() => stackAreaRef.current?.scrollIntoView({ block: "center" })} seed={seed} onChange={(t) => sceneRef.current?.setHighlightQuery(t)} />
 
         {docked && shownRequest && state.phase !== "error" && (
           <RequestPanel request={shownRequest} interpretation={interpretation} turnNumber={turnNumber} busy={busy} onOpenBlock={(slotId) => setPanel({ kind: "stack", component: { slotId } as never })} />
@@ -338,6 +334,9 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
         )}
       </div>
 
+      {/* Reserve space for the canvas shelves in the same flow as the controls. */}
+      <div ref={stackAreaRef} aria-hidden className={docked ? "s4t-stack-area pointer-events-none" : "hidden"} />
+
       {/* Thread rail (wide screens) */}
       {docked && (turns.length > 0 || state.pendingTurn) && (
         <ThreadRail
@@ -354,7 +353,7 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
 
       {/* Keyboard and screen-reader access to the stack (the canvas itself is not focusable). */}
       {hasStack && (
-        <nav aria-label="Recommended stack" className="sr-only focus-within:not-sr-only focus-within:absolute focus-within:bottom-4 focus-within:left-1/2 focus-within:z-30 focus-within:-translate-x-1/2 focus-within:rounded-xl focus-within:border focus-within:border-white/15 focus-within:bg-black/85 focus-within:p-2">
+        <nav aria-label="Recommended stack" className="sr-only focus-within:not-sr-only focus-within:fixed focus-within:bottom-4 focus-within:left-1/2 focus-within:z-30 focus-within:-translate-x-1/2 focus-within:rounded-xl focus-within:border focus-within:border-white/15 focus-within:bg-black/85 focus-within:p-2">
           <ul className="flex max-w-[90vw] flex-wrap justify-center gap-1">
             {state.order
               .map((id) => state.components[id])
@@ -371,7 +370,7 @@ export function Stack4That({ initialArchitecture }: { initialArchitecture?: Arch
       )}
 
       {toast && (
-        <div role="status" className="s4t-fade-in pointer-events-none absolute bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-black/80 px-3 py-1.5 text-xs text-white/80">
+        <div role="status" className="s4t-fade-in pointer-events-none fixed bottom-6 left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-black/80 px-3 py-1.5 text-xs text-white/80">
           {toast}
         </div>
       )}

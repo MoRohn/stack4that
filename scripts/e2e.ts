@@ -107,8 +107,9 @@ async function main() {
   metrics.buildFps = Math.round(await fps(page));
   check("assembled scene stays smooth", Number(metrics.buildFps) >= 40, `${metrics.buildFps} fps`);
   const positions = await page.evaluate((ss: string[]) => ss.map((sl) => (window as unknown as { __s4t: Scene }).__s4t.getBlockPosition(sl)), slots);
-  const onScreen = positions.every((p) => p && p.x > 0 && p.x < 1440 && p.y > 140 && p.y < 900);
-  check("every stack block is on screen, below the input", onScreen);
+  const controlsRight = await page.$eval(".s4t-controls", (el) => el.getBoundingClientRect().right);
+  const onScreen = positions.every((p) => p && p.x - 32 > controlsRight && p.x + 32 < 1440 && p.y - 32 > 68 && p.y + 32 < 900);
+  check("every stack block is on screen to the right of the controls", onScreen);
   const firstText = await page.evaluate(() => document.body.innerText);
   check("your request and the brief built from it are both shown", firstText.includes("“Build the stack for a real-time AI news application”") && /built from|interpreted/i.test(firstText) && /Design the technology stack/i.test(firstText));
   check("primary objectives are traced to blocks", /served by/i.test(firstText));
@@ -119,7 +120,7 @@ async function main() {
   });
   const distinctRows = [...new Set(rows.map((y) => Math.round(y / 6)))].length;
   check("blocks settle onto their rows", distinctRows <= 6, `${distinctRows} distinct resting heights`);
-  const overlaps = positions.filter((a, i) => positions.some((b, j) => j !== i && a && b && Math.abs(a.x - b.x) < 52 && Math.abs(a.y - b.y) < 52)).length;
+  const overlaps = positions.filter((a, i) => positions.some((b, j) => j !== i && a && b && Math.abs(a.x - b.x) < 64 && Math.abs(a.y - b.y) < 64)).length;
   check("stack blocks do not overlap", overlaps === 0, `${overlaps} overlapping`);
   await shot("02-complete");
 
@@ -347,9 +348,9 @@ async function main() {
   check("reduced motion keeps the pile to a still strip at the bottom", rmTop > 800 * 0.7, `pile top ${Math.round(rmTop)}px of 800`);
   const rmSlots = ((await scene(p3, (s) => s.getStackSlots())) ?? []) as string[];
   const rmPos = await p3.evaluate((sl: string[]) => sl.map((x) => (window as unknown as { __s4t: Scene }).__s4t.getBlockPosition(x)), rmSlots);
-  const rmHeader = await p3.evaluate(() => Math.max(...[...document.querySelectorAll("button, input")].filter((e) => (e as HTMLElement).offsetParent && !e.closest("nav[aria-label='Recommended stack']") && e.getBoundingClientRect().width > 4).map((e) => e.getBoundingClientRect()).filter((r) => r.top < 400).map((r) => r.bottom)));
-  const rmOverlap = rmPos.filter((a, i) => rmPos.some((b, j) => j !== i && a && b && Math.abs(a.x - b.x) < 50 && Math.abs(a.y - b.y) < 50)).length;
-  check("reduced motion: stack is laid out cleanly below the header", rmOverlap === 0 && rmPos.every((p) => p && p.y - 32 > rmHeader - 2 && p.y < rmTop), `${rmOverlap} overlapping, header ${Math.round(rmHeader)}`);
+  const rmRight = await p3.$eval(".s4t-controls", (el) => el.getBoundingClientRect().right);
+  const rmOverlap = rmPos.filter((a, i) => rmPos.some((b, j) => j !== i && a && b && Math.abs(a.x - b.x) < 64 && Math.abs(a.y - b.y) < 64)).length;
+  check("reduced motion: stack is separate from controls and pile", rmOverlap === 0 && rmPos.every((p) => p && p.x - 32 > rmRight && p.y - 32 > 68 && p.y + 32 < rmTop), `${rmOverlap} overlapping`);
   await p3.screenshot({ path: path.join(outDir, "11-reduced-motion.png") as `${string}.png` });
   await p3.close();
 
@@ -357,7 +358,6 @@ async function main() {
   for (const [name, w, h] of [["12-tablet", 820, 1180], ["13-mobile", 390, 844]] as const) {
     const pm = await browser.newPage();
     await pm.evaluateOnNewDocument("window.__name = (f) => f;");
-  await pm.evaluateOnNewDocument("window.__name = (f) => f;");
     await pm.setViewport({ width: w, height: h, deviceScaleFactor: 2, isMobile: w < 500, hasTouch: w < 500 });
     await pm.goto(base, { waitUntil: "load" });
     await sleep(2500);
@@ -368,14 +368,19 @@ async function main() {
     await sleep(3000);
     const ss = (await scene(pm, (s) => s.getStackSlots())) ?? [];
     const ps = await pm.evaluate((sl: string[]) => sl.map((x) => (window as unknown as { __s4t: Scene }).__s4t.getBlockPosition(x)), ss);
-    const inside = ps.every((p) => p && p.x > 0 && p.x < w && p.y > 0 && p.y < h);
-    const blockSize = w < 700 ? 44 : 54;
-    const ov = ps.filter((a, i) => ps.some((b, j) => j !== i && a && b && Math.abs(a.x - b.x) < blockSize * 0.8 && Math.abs(a.y - b.y) < blockSize * 0.8)).length;
-    const headerBottom = await pm.evaluate(() => Math.max(...[...document.querySelectorAll("button, input")].filter((e) => (e as HTMLElement).offsetParent && !e.closest("nav[aria-label='Recommended stack']") && e.getBoundingClientRect().width > 4).map((e) => e.getBoundingClientRect()).filter((r) => r.top < 500).map((r) => r.bottom)));
-    const belowHeader = ps.every((p) => p && p.y - blockSize / 2 > headerBottom - 2);
-    check(`${name}: stack blocks do not overlap each other or the header`, ov === 0 && belowHeader, `${ov} overlapping, header bottom ${Math.round(headerBottom)}`);
-    const hscroll = await pm.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-    check(`${name}: reduced pile, stack fits the viewport, no horizontal scroll`, (count ?? 999) <= (w < 500 ? 80 : 200) && ss.length > 3 && inside && !hscroll, `pile ${count}, ${ss.length} blocks`);
+    const size = w < 700 ? 44 : 54;
+    const overlaps = ps.filter((a, i) => ps.some((b, j) => j !== i && a && b && Math.abs(a.x - b.x) < size && Math.abs(a.y - b.y) < size));
+    const { bottom, height, width } = await pm.evaluate(() => ({
+      bottom: document.querySelector(".s4t-controls")!.getBoundingClientRect().bottom + window.scrollY,
+      height: document.documentElement.scrollHeight,
+      width: document.documentElement.scrollWidth,
+    }));
+    const inside = ps.every((p) => p && p.x >= size / 2 && p.x <= w - size / 2 && p.y - size / 2 > bottom && p.y + size / 2 < height);
+    check(`${name}: stack clears the controls and fits the scrollable page`, inside && !overlaps.length && width <= w, `${overlaps.length} overlapping, page ${width}x${height}`);
+    check(`${name}: reduced pile and populated stack`, (count ?? 999) <= (w < 500 ? 80 : 200) && ss.length > 3, `pile ${count}, ${ss.length} blocks`);
+    await pm.click("button ::-p-text(View stack)");
+    const visible = await pm.evaluate((y) => y > window.scrollY && y < window.scrollY + innerHeight, ps[0]!.y);
+    check(`${name}: View stack scrolls to the result`, visible);
     await pm.screenshot({ path: path.join(outDir, `${name}.png`) as `${string}.png` });
     await pm.close();
   }

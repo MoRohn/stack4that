@@ -18,6 +18,7 @@ export function CommandBar({
   onChange,
   hasStack,
   onReset,
+  onViewStack,
   seed,
 }: {
   /** External text for the box. `append` adds to what is typed (suggestion chips); otherwise it replaces. */
@@ -28,6 +29,7 @@ export function CommandBar({
   onSubmit: (text: string) => void;
   onChange?: (text: string) => void;
   onReset?: () => void;
+  onViewStack: () => void;
 }) {
   const [value, setValue] = useState("");
   const [example, setExample] = useState(0);
@@ -126,7 +128,10 @@ export function CommandBar({
       )}
       {docked && hasStack && !busy && (
         <div className="mt-2 flex items-center justify-between gap-3 px-1 text-[11px] text-white/50">
-          <span className="truncate">Context you add builds on this thread. Click any block for why it is here.</span>
+          <span className="hidden min-[960px]:block">Click a block to see why it’s here.</span>
+          <button type="button" onClick={onViewStack} className="py-1 text-white/75 hover:text-white min-[960px]:hidden">
+            View stack ↓
+          </button>
           <button type="button" onClick={onReset} className="shrink-0 rounded-md border border-white/10 px-2 py-0.5 text-white/55 hover:bg-white/10 hover:text-white">
             + New thread
           </button>
