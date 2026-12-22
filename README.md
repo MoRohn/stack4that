@@ -264,4 +264,4 @@ These are deliberate, occasional operations. All support `--dry-run`, and none o
 
 MIT. See [LICENSE](LICENSE).
 
-Technology logos belong to their respective owners and are used for identification. Brand marks come from [Simple Icons](https://simpleicons.org); other icons are fetched through the app's own caching favicon proxy.
+Technology logos belong to their respective owners and are used for identification. Brand marks come from [Simple Icons](https://simpleicons.org), [bundled Catalog icons](src/components/catalog-icons/README.md) and the app’s caching favicon proxy.

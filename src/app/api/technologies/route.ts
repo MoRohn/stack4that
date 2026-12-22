@@ -1,3 +1,4 @@
+import { toUniverseTech } from "@/lib/catalog";
 import { catalogStats, listTechnologies } from "@/lib/db/repo";
 import { searchTechnologies } from "@/lib/retrieval";
 import { compressedJson } from "@/lib/http";
@@ -15,14 +16,11 @@ export async function GET(request: Request) {
   return compressedJson(request, JSON.stringify({
     stats,
     items: items.slice(0, limit).map((t) => ({
-      id: t.id,
-      slug: t.slug,
-      name: t.name,
+      ...toUniverseTech(t),
       companyName: t.companyName,
       parentCompanyName: t.parentCompanyName,
       sources: [...new Set(t.sourceRecords.map((r) => r.sourceType))],
       type: t.type,
-      categories: t.categories,
       capabilities: t.capabilities,
       shortDescription: t.shortDescription,
       websiteUrl: t.websiteUrl,

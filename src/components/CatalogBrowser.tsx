@@ -1,16 +1,14 @@
 "use client";
 import { useEffect, useState } from "react";
+import type { UniverseTech } from "@/lib/types";
+import { CatalogIcon } from "./CatalogIcon";
 import { safeUrl } from "@/lib/safe-url";
 
-interface Item {
-  id: string;
-  slug: string;
-  name: string;
+interface Item extends UniverseTech {
   companyName?: string;
   parentCompanyName?: string;
   sources?: string[];
   type: string;
-  categories: string[];
   shortDescription: string;
   websiteUrl?: string;
   openSource?: boolean;
@@ -18,7 +16,6 @@ interface Item {
   pricingModel: string;
   maturity: string;
   status: string;
-  brandColor?: string;
   verificationStatus: string;
   lastVerifiedAt?: string;
   repositoryStars?: number;
@@ -67,7 +64,7 @@ export function CatalogBrowser({ categories }: { categories: Array<{ id: string;
         {items.map((t) => (
           <li key={t.id} className="rounded-xl border border-white/8 bg-white/[0.02] p-4">
             <div className="flex items-start gap-3">
-              <span className="mt-0.5 h-8 w-8 shrink-0 rounded-lg" style={{ background: t.brandColor ?? "#444" }} />
+              <CatalogIcon tech={t} />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-baseline gap-x-2">
                   <span className="font-medium">{t.name}</span>

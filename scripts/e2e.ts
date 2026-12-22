@@ -411,10 +411,27 @@ async function main() {
     await shot(`14-${p.slice(1)}`);
   }
   await page.goto(`${base}/catalog`, { waitUntil: "load" });
+  await page.waitForSelector("main li svg path");
+  const hasIcons = () => page.evaluate(() => {
+    const cards = [...document.querySelectorAll("main ul li")];
+    return cards.length > 0 && cards.every((card) => {
+      const icon = card.querySelector("[aria-hidden=true]");
+      const path = icon?.querySelector("path");
+      const image = icon?.querySelector("img");
+      if (path) return path.getTotalLength() > 0;
+      if (image?.naturalWidth && getComputedStyle(image).opacity === "1") return true;
+      return Boolean(icon?.textContent?.trim());
+    });
+  });
+  check("every catalog card shows a mark while icons load", await hasIcons());
+  await page.waitForFunction(() => document.querySelector<HTMLImageElement>("main li img")?.naturalWidth);
+  check("catalog loads a bundled service logo", await hasIcons());
   await page.type("input", "vector");
   await sleep(700);
   const catText = await page.evaluate(() => document.body.innerText);
   check("catalog search finds vector databases", /pgvector|Pinecone|Qdrant/.test(catText));
+
+  check("catalog search results keep their icons", await hasIcons());
 
   await browser.close();
   // Aborted RSC prefetches during navigation are expected browser behaviour.
